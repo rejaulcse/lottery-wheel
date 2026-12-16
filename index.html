@@ -290,6 +290,37 @@
     cursor: pointer;
   }
   .ticket .del-btn:hover{ color: var(--pointer); background: rgba(0,0,0,0.06); }
+  .manual-add{
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px dashed var(--card-border);
+  }
+  .manual-add .row{ display:flex; gap:8px; margin-top:8px; }
+  .manual-add select, .manual-add input[type="date"]{
+    flex: 1;
+    min-width: 0;
+    padding: 10px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--card-border);
+    background: var(--bg);
+    color: var(--ink);
+    font-family: inherit;
+    font-size: 14px;
+  }
+  .add-btn{
+    margin-top: 10px;
+    width: 100%;
+    padding: 11px;
+    border-radius: 10px;
+    border: none;
+    background: linear-gradient(180deg, var(--gold), var(--gold-deep));
+    color: #3a2606;
+    font-family: inherit;
+    font-weight: 700;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .add-btn:disabled{ opacity: 0.5; cursor: default; }
   .empty-note{
     font-size: 13.5px;
     color: var(--ink-soft);
@@ -431,6 +462,14 @@
     <summary>বিজয়ীদের খাতা</summary>
     <div class="panel-body">
       <div class="history-list" id="historyList"></div>
+      <div class="manual-add">
+        <div class="hint" style="margin-top:0;">আগের কোনো বিজয়ীকে নিজে যুক্ত করুন:</div>
+        <div class="row">
+          <select id="manualMember" aria-label="সদস্য বাছুন"></select>
+          <input type="date" id="manualDate" aria-label="তারিখ">
+        </div>
+        <button class="add-btn" id="manualAddBtn">খাতায় যুক্ত করুন</button>
+      </div>
       <button class="clear-btn" id="clearHistoryBtn">পুরো খাতা মুছে ফেলুন</button>
     </div>
   </details>
@@ -602,15 +641,52 @@
   var historyList = document.getElementById("historyList");
   var poolNote = document.getElementById("poolNote");
 
+  var manualMember = document.getElementById("manualMember");
+  var manualDate = document.getElementById("manualDate");
+  var manualAddBtn = document.getElementById("manualAddBtn");
+
+  function entryTime(e){
+    return e.ts || parseInt(e.id, 10) || 0;
+  }
+
+  function todayInputValue(){
+    var d = new Date();
+    var m = String(d.getMonth()+1); if(m.length < 2) m = "0" + m;
+    var day = String(d.getDate()); if(day.length < 2) day = "0" + day;
+    return d.getFullYear() + "-" + m + "-" + day;
+  }
+  manualDate.value = todayInputValue();
+
+  function refreshManualSelect(){
+    var pool = poolIndices();
+    manualMember.innerHTML = "";
+    pool.forEach(function(idx){
+      var opt = document.createElement("option");
+      opt.value = String(idx);
+      opt.textContent = names[idx];
+      manualMember.appendChild(opt);
+    });
+    manualAddBtn.disabled = pool.length === 0;
+    if(pool.length === 0){
+      var o = document.createElement("option");
+      o.textContent = "সবাই খাতায় আছেন";
+      manualMember.appendChild(o);
+    }
+  }
+
   function renderHistory(){
     historyList.innerHTML = "";
+    refreshManualSelect();
     if(history.length === 0){
       var p = document.createElement("p");
       p.className = "empty-note";
       p.textContent = "এখনও কোনো বিজয়ী নেই। হুইল ঘুরিয়ে শুরু করুন।";
       historyList.appendChild(p);
     }else{
-      history.slice().reverse().forEach(function(entry){
+      history.map(function(e, i){ return { e: e, i: i }; })
+        .sort(function(a, b){ return (entryTime(b.e) - entryTime(a.e)) || (b.i - a.i); })
+        .map(function(x){ return x.e; })
+        .forEach(function(entry){
         var row = document.createElement("div");
         row.className = "ticket";
 
@@ -657,6 +733,27 @@
       drawWheel(rotation);
       updateSpinAvailability();
     }
+  });
+
+  manualAddBtn.addEventListener("click", function(){
+    var pool = poolIndices();
+    if(pool.length === 0) return;
+    var idx = parseInt(manualMember.value, 10);
+    if(pool.indexOf(idx) === -1) return;
+    var parts = (manualDate.value || todayInputValue()).split("-");
+    var when = new Date(+parts[0], +parts[1]-1, +parts[2], 12, 0, 0);
+    history.push({
+      id: Date.now() + "-" + Math.floor(Math.random()*10000),
+      index: idx,
+      name: names[idx],
+      label: dateLabel(when),
+      full: fullDateLabel(when),
+      ts: when.getTime()
+    });
+    safeSet("lottery-history-v2", history);
+    renderHistory();
+    drawWheel(rotation);
+    updateSpinAvailability();
   });
 
   // ---- wheel drawing ----
@@ -727,7 +824,7 @@
   }
   updateSpinAvailability();
 
-  function easeOutQuart(t){ return 1 - Math.pow(1-t, 4); }
+  function easeOutCubic(t){ return 1 - Math.pow(1-t, 3); }
 
   function spin(){
     if(spinning) return;
@@ -748,17 +845,17 @@
     var startRotation = rotation;
     var deltaBase = (pointerAngle - targetCenter - startRotation) % (2*Math.PI);
     if(deltaBase < 0) deltaBase += 2*Math.PI;
-    var spins = 6 + Math.floor(Math.random()*2);
+    var spins = 14 + Math.floor(Math.random()*3);
     var delta = deltaBase + spins*2*Math.PI;
     var endRotation = startRotation + delta;
-    var duration = 10000;
+    var duration = 30000;
     var startTime = null;
 
     function step(ts){
       if(startTime === null) startTime = ts;
       var elapsed = ts - startTime;
       var t = Math.min(elapsed/duration, 1);
-      var eased = easeOutQuart(t);
+      var eased = easeOutCubic(t);
       rotation = startRotation + (endRotation-startRotation)*eased;
       drawWheel(rotation);
       if(t < 1){
@@ -802,7 +899,8 @@
       index: index,
       name: winner,
       label: dateLabel(now),
-      full: fullDateLabel(now)
+      full: fullDateLabel(now),
+      ts: now.getTime()
     };
     history.push(entry);
     safeSet("lottery-history-v2", history);
